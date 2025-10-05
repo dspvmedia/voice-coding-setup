@@ -1,0 +1,290 @@
+{
+  "name": "ElevenLabs AI Agent Router",
+  "description": "Routes ElevenLabs tool calls to your AI agents (FELIX, NOVA, GUARDIAN, SAGE)",
+  "version": "1.0.0",
+  "cost_per_call": "~$0.01-$0.05 (Claude API + compute)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "nova-code",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "NOVA Webhook - Code Generation",
+      "type": "n8n-nodes-base.webhook",
+      "position": [240, 200],
+      "webhookId": "elevenlabs-nova",
+      "notes": "Receives code generation requests from ElevenLabs agent"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "guardian-review",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "GUARDIAN Webhook - Code Review",
+      "type": "n8n-nodes-base.webhook",
+      "position": [240, 400],
+      "webhookId": "elevenlabs-guardian",
+      "notes": "Receives code review requests from ElevenLabs agent"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "felix-pm",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "FELIX Webhook - Project Management",
+      "type": "n8n-nodes-base.webhook",
+      "position": [240, 600],
+      "webhookId": "elevenlabs-felix",
+      "notes": "Receives project management requests from ElevenLabs agent"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "sage-design",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "SAGE Webhook - UI/UX Design",
+      "type": "n8n-nodes-base.webhook",
+      "position": [240, 800],
+      "webhookId": "elevenlabs-sage",
+      "notes": "Receives UI/UX design requests from ElevenLabs agent"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://10.0.6.17:3202/api/chat",
+        "authentication": "none",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"message\": {{ $json.prompt || $json.query }},\n  \"language\": {{ $json.language || \"typescript\" }},\n  \"context\": \"voice_coding_elevenlabs\"\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "name": "Call NOVA Agent",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [480, 200],
+      "notes": "Sends request to NOVA code generator (port 3202)"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://10.0.6.17:3204/api/chat",
+        "authentication": "none",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"message\": \"Review this code for {{ $json.focus || 'general' }} issues: {{ $json.code }}\",\n  \"context\": \"code_review\"\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "name": "Call GUARDIAN Agent",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [480, 400],
+      "notes": "Sends request to GUARDIAN code reviewer (port 3204)"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://10.0.6.17:3200/api/chat",
+        "authentication": "none",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"message\": {{ $json.query || $json.prompt }},\n  \"context\": \"project_management\"\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "name": "Call FELIX Agent",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [480, 600],
+      "notes": "Sends request to FELIX project manager (port 3200)"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://10.0.6.17:3206/api/chat",
+        "authentication": "none",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"message\": {{ $json.query || $json.prompt }},\n  \"context\": \"ui_ux_design\"\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "name": "Call SAGE Agent",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [480, 800],
+      "notes": "Sends request to SAGE UI/UX designer (port 3206)"
+    },
+    {
+      "parameters": {
+        "functionCode": "// Format NOVA response for ElevenLabs\nconst agentResponse = items[0].json;\n\n// Extract the actual response text\nlet result = agentResponse.response || agentResponse.message || agentResponse.text || 'No response';\n\n// Optimize for voice output\n// Remove code blocks (speak description instead)\nresult = result.replace(/```[\\s\\S]*?```/g, function(match) {\n  // Extract language if present\n  const langMatch = match.match(/```(\\w+)/);\n  const lang = langMatch ? langMatch[1] : 'code';\n  return `Here's the ${lang} code. I've generated it for you. `;\n});\n\n// Remove markdown formatting\nresult = result.replace(/[*_#]/g, '').replace(/\\[([^\\]]+)\\]\\([^)]+\\)/g, '$1');\n\n// Keep response concise for voice\nif (result.length > 500) {\n  result = result.substring(0, 500) + '... I can provide more details if needed.';\n}\n\nreturn [{\n  json: {\n    result: result,\n    metadata: {\n      agent: 'nova',\n      timestamp: new Date().toISOString(),\n      original_length: (agentResponse.response || '').length\n    }\n  }\n}];"
+      },
+      "name": "Format NOVA Response",
+      "type": "n8n-nodes-base.function",
+      "position": [720, 200],
+      "notes": "Optimizes code generation response for voice delivery"
+    },
+    {
+      "parameters": {
+        "functionCode": "// Format GUARDIAN response for ElevenLabs\nconst agentResponse = items[0].json;\n\nlet result = agentResponse.response || agentResponse.message || 'Review completed';\n\n// Remove code blocks\nresult = result.replace(/```[\\s\\S]*?```/g, 'I found some issues in the code. ');\n\n// Remove markdown\nresult = result.replace(/[*_#]/g, '').replace(/\\[([^\\]]+)\\]\\([^)]+\\)/g, '$1');\n\n// Extract key findings for voice\nconst issues = result.match(/- .+/g) || [];\nif (issues.length > 0) {\n  const topIssues = issues.slice(0, 3).join('. ').replace(/- /g, '');\n  result = `I found ${issues.length} potential issues. The top concerns are: ${topIssues}`;\n}\n\n// Keep concise\nif (result.length > 400) {\n  result = result.substring(0, 400) + '... Would you like me to elaborate on any of these issues?';\n}\n\nreturn [{\n  json: {\n    result: result,\n    metadata: {\n      agent: 'guardian',\n      issues_found: issues.length,\n      timestamp: new Date().toISOString()\n    }\n  }\n}];"
+      },
+      "name": "Format GUARDIAN Response",
+      "type": "n8n-nodes-base.function",
+      "position": [720, 400],
+      "notes": "Optimizes code review response for voice delivery"
+    },
+    {
+      "parameters": {
+        "functionCode": "// Format FELIX response for ElevenLabs\nconst agentResponse = items[0].json;\n\nlet result = agentResponse.response || agentResponse.message || 'Project update received';\n\n// Remove markdown\nresult = result.replace(/[*_#]/g, '').replace(/\\[([^\\]]+)\\]\\([^)]+\\)/g, '$1');\n\n// Extract tasks/action items for voice\nconst tasks = result.match(/- .+/g) || [];\nif (tasks.length > 0) {\n  const taskList = tasks.slice(0, 4).map((t, i) => `${i+1}. ${t.replace('- ', '')}`).join('. ');\n  result = `Here's the project status. ${taskList}`;\n}\n\n// Keep concise\nif (result.length > 400) {\n  result = result.substring(0, 400) + '... I can provide more details if you need them.';\n}\n\nreturn [{\n  json: {\n    result: result,\n    metadata: {\n      agent: 'felix',\n      tasks_count: tasks.length,\n      timestamp: new Date().toISOString()\n    }\n  }\n}];"
+      },
+      "name": "Format FELIX Response",
+      "type": "n8n-nodes-base.function",
+      "position": [720, 600],
+      "notes": "Optimizes project management response for voice delivery"
+    },
+    {
+      "parameters": {
+        "functionCode": "// Format SAGE response for ElevenLabs\nconst agentResponse = items[0].json;\n\nlet result = agentResponse.response || agentResponse.message || 'Design suggestions ready';\n\n// Remove markdown\nresult = result.replace(/[*_#]/g, '').replace(/\\[([^\\]]+)\\]\\([^)]+\\)/g, '$1');\n\n// Extract design recommendations\nconst recs = result.match(/- .+/g) || [];\nif (recs.length > 0) {\n  const topRecs = recs.slice(0, 3).map((r, i) => r.replace('- ', '')).join('. ');\n  result = `Here are my design recommendations: ${topRecs}`;\n}\n\n// Keep concise\nif (result.length > 400) {\n  result = result.substring(0, 400) + '... Would you like more specific guidance on any of these?';\n}\n\nreturn [{\n  json: {\n    result: result,\n    metadata: {\n      agent: 'sage',\n      recommendations: recs.length,\n      timestamp: new Date().toISOString()\n    }\n  }\n}];"
+      },
+      "name": "Format SAGE Response",
+      "type": "n8n-nodes-base.function",
+      "position": [720, 800],
+      "notes": "Optimizes UI/UX design response for voice delivery"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.result }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "name": "Return to ElevenLabs (NOVA)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "position": [960, 200],
+      "notes": "Returns formatted response to ElevenLabs agent"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.result }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "name": "Return to ElevenLabs (GUARDIAN)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "position": [960, 400],
+      "notes": "Returns formatted response to ElevenLabs agent"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.result }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "name": "Return to ElevenLabs (FELIX)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "position": [960, 600],
+      "notes": "Returns formatted response to ElevenLabs agent"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.result }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "name": "Return to ElevenLabs (SAGE)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "position": [960, 800],
+      "notes": "Returns formatted response to ElevenLabs agent"
+    }
+  ],
+  "connections": {
+    "NOVA Webhook - Code Generation": {
+      "main": [[{"node": "Call NOVA Agent", "type": "main", "index": 0}]]
+    },
+    "GUARDIAN Webhook - Code Review": {
+      "main": [[{"node": "Call GUARDIAN Agent", "type": "main", "index": 0}]]
+    },
+    "FELIX Webhook - Project Management": {
+      "main": [[{"node": "Call FELIX Agent", "type": "main", "index": 0}]]
+    },
+    "SAGE Webhook - UI/UX Design": {
+      "main": [[{"node": "Call SAGE Agent", "type": "main", "index": 0}]]
+    },
+    "Call NOVA Agent": {
+      "main": [[{"node": "Format NOVA Response", "type": "main", "index": 0}]]
+    },
+    "Call GUARDIAN Agent": {
+      "main": [[{"node": "Format GUARDIAN Response", "type": "main", "index": 0}]]
+    },
+    "Call FELIX Agent": {
+      "main": [[{"node": "Format FELIX Response", "type": "main", "index": 0}]]
+    },
+    "Call SAGE Agent": {
+      "main": [[{"node": "Format SAGE Response", "type": "main", "index": 0}]]
+    },
+    "Format NOVA Response": {
+      "main": [[{"node": "Return to ElevenLabs (NOVA)", "type": "main", "index": 0}]]
+    },
+    "Format GUARDIAN Response": {
+      "main": [[{"node": "Return to ElevenLabs (GUARDIAN)", "type": "main", "index": 0}]]
+    },
+    "Format FELIX Response": {
+      "main": [[{"node": "Return to ElevenLabs (FELIX)", "type": "main", "index": 0}]]
+    },
+    "Format SAGE Response": {
+      "main": [[{"node": "Return to ElevenLabs (SAGE)", "type": "main", "index": 0}]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": ["voice", "elevenlabs", "ai-agents"],
+  "meta": {
+    "instanceId": "your-n8n-instance-id"
+  }
+}

@@ -1,0 +1,466 @@
+{
+  "name": "Voice-to-Code Assistant (AssemblyAI + Claude)",
+  "description": "High-performance voice coding assistant using AssemblyAI Universal-Streaming STT, Claude API, and Deepgram TTS. 41% faster than Deepgram with immutable transcripts.",
+  "version": "2.0.0",
+  "cost_per_hour": "$0.60",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "voice-code",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "Webhook - Voice Input",
+      "type": "n8n-nodes-base.webhook",
+      "position": [240, 300],
+      "webhookId": "voice-code-input",
+      "notes": "Receives audio from client (browser, mobile app, etc.)"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.assemblyai.com/v2/transcript",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ $credentials.assemblyAIApiKey }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"audio_url\": {{ $json.audio_url }},\n  \"language_code\": \"en_us\",\n  \"punctuate\": true,\n  \"format_text\": true\n}",
+        "options": {}
+      },
+      "name": "AssemblyAI STT - Submit",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [460, 300],
+      "notes": "Submit audio for transcription. $0.15/hour session (faster than Deepgram)"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.assemblyai.com/v2/transcript/{{ $json.id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ $credentials.assemblyAIApiKey }}"
+            }
+          ]
+        },
+        "options": {
+          "retry": {
+            "retry": {
+              "maxRetries": 10,
+              "retryInterval": 1000
+            }
+          }
+        }
+      },
+      "name": "AssemblyAI STT - Get Result",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [570, 300],
+      "notes": "Poll for transcription result (typically completes in <2 seconds)"
+    },
+    {
+      "parameters": {
+        "functionCode": "// Process speech-to-text result\nconst assemblyResult = items[0].json;\nconst transcript = assemblyResult.text || '';\n\n// Detect command type\nlet commandType = 'general';\nlet targetAgent = null;\nlet codeContext = null;\n\n// Check for agent-specific commands\nif (transcript.toLowerCase().includes('felix')) {\n  commandType = 'project_management';\n  targetAgent = 'felix';\n} else if (transcript.toLowerCase().includes('nova')) {\n  commandType = 'code_generation';\n  targetAgent = 'nova';\n} else if (transcript.toLowerCase().includes('guardian')) {\n  commandType = 'quality_assurance';\n  targetAgent = 'guardian';\n} else if (transcript.toLowerCase().includes('sage')) {\n  commandType = 'ui_design';\n  targetAgent = 'sage';\n}\n\n// Check for coding commands\nif (transcript.toLowerCase().match(/create|build|generate|write|code/)) {\n  commandType = 'code_generation';\n  targetAgent = targetAgent || 'nova';\n} else if (transcript.toLowerCase().match(/review|test|check|quality|bug/)) {\n  commandType = 'quality_assurance';\n  targetAgent = targetAgent || 'guardian';\n} else if (transcript.toLowerCase().match(/explain|document|what does/)) {\n  commandType = 'documentation';\n  targetAgent = targetAgent || 'codex';\n}\n\nreturn [{\n  json: {\n    transcript,\n    commandType,\n    targetAgent,\n    timestamp: new Date().toISOString(),\n    confidence: assemblyResult.confidence || 0,\n    words: assemblyResult.words || []\n  }\n}];"
+      },
+      "name": "Analyze Command",
+      "type": "n8n-nodes-base.function",
+      "position": [790, 300],
+      "notes": "Routes to appropriate AI agent based on command"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "leftValue": "",
+            "caseSensitive": false,
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "agent_felix",
+              "leftValue": "={{ $json.targetAgent }}",
+              "rightValue": "felix",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "agent_nova",
+              "leftValue": "={{ $json.targetAgent }}",
+              "rightValue": "nova",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "agent_guardian",
+              "leftValue": "={{ $json.targetAgent }}",
+              "rightValue": "guardian",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {
+          "fallbackOutput": 4
+        }
+      },
+      "name": "Route to Agent",
+      "type": "n8n-nodes-base.switch",
+      "position": [900, 300],
+      "notes": "Routes to specialized AI agent or Claude API"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://10.0.6.17:3202/api/chat",
+        "authentication": "genericCredentialType",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "message",
+              "value": "={{ $json.transcript }}"
+            },
+            {
+              "name": "context",
+              "value": "voice_coding"
+            }
+          ]
+        }
+      },
+      "name": "NOVA - Code Generator",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [1120, 200],
+      "notes": "Port 3202 - Code generation specialist"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://10.0.6.17:3200/api/chat",
+        "authentication": "genericCredentialType",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "message",
+              "value": "={{ $json.transcript }}"
+            },
+            {
+              "name": "context",
+              "value": "project_management"
+            }
+          ]
+        }
+      },
+      "name": "FELIX - Project Manager",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [1120, 300],
+      "notes": "Port 3200 - Project management specialist"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://10.0.6.17:3204/api/chat",
+        "authentication": "genericCredentialType",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "message",
+              "value": "={{ $json.transcript }}"
+            },
+            {
+              "name": "context",
+              "value": "quality_assurance"
+            }
+          ]
+        }
+      },
+      "name": "GUARDIAN - QA Specialist",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [1120, 400],
+      "notes": "Port 3204 - Quality assurance specialist"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "={{ $credentials.anthropicApiKey }}"
+            },
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"claude-sonnet-4-5-20250929\",\n  \"max_tokens\": 4096,\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": {{ $json.transcript }}\n    }\n  ],\n  \"system\": \"You are a helpful coding assistant. Provide clear, concise responses optimized for voice output. Keep responses under 200 words unless more detail is specifically requested.\"\n}"
+      },
+      "name": "Claude API (Fallback)",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [1120, 500],
+      "notes": "Direct Claude API for general queries"
+    },
+    {
+      "parameters": {
+        "functionCode": "// Process agent/Claude response\nconst response = items[0].json;\n\n// Extract response text based on source\nlet responseText = '';\n\nif (response.content && Array.isArray(response.content)) {\n  // Claude API response\n  responseText = response.content[0]?.text || '';\n} else if (response.response) {\n  // Agent response\n  responseText = response.response;\n} else if (response.message) {\n  responseText = response.message;\n}\n\n// Optimize for voice output\n// Remove markdown formatting that sounds awkward when spoken\nresponseText = responseText\n  .replace(/```[\\s\\S]*?```/g, '') // Remove code blocks\n  .replace(/[*_#]/g, '') // Remove markdown emphasis\n  .replace(/\\[([^\\]]+)\\]\\([^)]+\\)/g, '$1') // Convert links to plain text\n  .trim();\n\nreturn [{\n  json: {\n    originalResponse: response,\n    voiceOptimizedText: responseText,\n    timestamp: new Date().toISOString()\n  }\n}];"
+      },
+      "name": "Optimize for Voice",
+      "type": "n8n-nodes-base.function",
+      "position": [1340, 300],
+      "notes": "Formats response for natural speech output"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.deepgram.com/v1/speak?model=aura-2-en",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Token {{ $credentials.deepgramApiKey }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"text\": {{ $json.voiceOptimizedText }}\n}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "name": "Deepgram TTS",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [1560, 300],
+      "notes": "Text-to-Speech: $0.030 per 1K characters"
+    },
+    {
+      "parameters": {
+        "respondWith": "binary",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "audio/mp3"
+              },
+              {
+                "name": "X-Response-Text",
+                "value": "={{ $node['Optimize for Voice'].json.voiceOptimizedText }}"
+              }
+            ]
+          }
+        }
+      },
+      "name": "Return Audio Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "position": [1780, 300],
+      "notes": "Returns audio to client"
+    }
+  ],
+  "connections": {
+    "Webhook - Voice Input": {
+      "main": [
+        [
+          {
+            "node": "AssemblyAI STT - Submit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AssemblyAI STT - Submit": {
+      "main": [
+        [
+          {
+            "node": "AssemblyAI STT - Get Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AssemblyAI STT - Get Result": {
+      "main": [
+        [
+          {
+            "node": "Analyze Command",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze Command": {
+      "main": [
+        [
+          {
+            "node": "Route to Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route to Agent": {
+      "main": [
+        [
+          {
+            "node": "FELIX - Project Manager",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "NOVA - Code Generator",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "GUARDIAN - QA Specialist",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Claude API (Fallback)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "NOVA - Code Generator": {
+      "main": [
+        [
+          {
+            "node": "Optimize for Voice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FELIX - Project Manager": {
+      "main": [
+        [
+          {
+            "node": "Optimize for Voice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GUARDIAN - QA Specialist": {
+      "main": [
+        [
+          {
+            "node": "Optimize for Voice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude API (Fallback)": {
+      "main": [
+        [
+          {
+            "node": "Optimize for Voice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Optimize for Voice": {
+      "main": [
+        [
+          {
+            "node": "Deepgram TTS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deepgram TTS": {
+      "main": [
+        [
+          {
+            "node": "Return Audio Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    "voice",
+    "coding",
+    "ai-agents",
+    "assemblyai",
+    "deepgram",
+    "claude"
+  ],
+  "meta": {
+    "instanceId": "your-n8n-instance-id"
+  }
+}
